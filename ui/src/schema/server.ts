@@ -9,6 +9,8 @@ export const ServerSchema = z.object({
   name: z.string(),
   ip_address: z.string(),
   api_port: z.string(),
+  is_ssl: z.boolean(),
+  username: z.string(),
   status: ServerStatusEnum,
   is_active: z.boolean(),
 })
@@ -29,6 +31,7 @@ export const UpdateServerSchema = z.object({
   name: z.string().optional().nullable(),
   ip_address: z.string().optional().nullable(),
   api_port: z.string().optional().nullable(),
+  is_ssl: z.boolean().optional(),
   username: z.string().optional().nullable(),
   password: z.string().optional().nullable(),
 })
@@ -41,6 +44,6 @@ export const ServersResponseSchema = createApiResponseSchema(ServersSchema)
 export type Server = z.infer<typeof ServerSchema>
 export type ServerStatus = z.infer<typeof ServerStatusEnum>
 export type CreateServerRequest = z.infer<typeof CreateServerSchema>
-export type UpdateServerRequest = Partial<Server> & { id: number }
+export type UpdateServerRequest = z.infer<typeof UpdateServerSchema>
 export type ServerResponse = z.infer<typeof ServerResponseSchema>
 export type ServersResponse = z.infer<typeof ServersResponseSchema>

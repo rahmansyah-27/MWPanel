@@ -4,6 +4,7 @@ import {
   Server,
   ServerResponseSchema,
   ServersResponseSchema,
+  UpdateServerRequest,
 } from '@/schema/server'
 import axiosInstance from '@/api/axios-instance.ts'
 
@@ -27,7 +28,7 @@ export const updateServerStatus = async (id: number): Promise<void> => {
 }
 
 export const updateServer = async (
-  server: Partial<Server>
+  server: UpdateServerRequest
 ): Promise<Server> => {
   const { data } = await axiosInstance.put(`/server/${server.id}`, server)
   const parsed = ServerResponseSchema.parse(data)

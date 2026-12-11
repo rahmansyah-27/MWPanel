@@ -73,9 +73,13 @@ func (a *Adaptor) FetchDeviceInfo(c context.Context) (*SystemInfo, error) {
 }
 
 func (a *Adaptor) FetchDeviceIdentity(c context.Context) (*SystemIdentity, error) {
+	return a.FetchDeviceIdentityFrom(c, nil)
+}
+
+func (a *Adaptor) FetchDeviceIdentityFrom(c context.Context, serverName *string) (*SystemIdentity, error) {
 	var systemIdentity SystemIdentity
 
-	httpClient := a.mwpClient.GetClient(nil)
+	httpClient := a.mwpClient.GetClient(serverName)
 
 	err := httpClient.Get(
 		c,

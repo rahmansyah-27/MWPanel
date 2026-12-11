@@ -2,9 +2,7 @@ package common
 
 import (
 	"context"
-	"crypto/tls"
 	"fmt"
-	"net/http"
 	"sync"
 	"time"
 
@@ -35,62 +33,16 @@ func NewMwpClient(db *gorm.DB) *MwpClient {
 
 // IsConnected Check if the specified client is connected (not nil)
 func (c *MwpClient) IsConnected(serverName *string) bool {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-
-	var server model.Server
-	var name string
-
-	if serverName == nil {
-		if err := c.db.First(&server).Error; err != nil {
-			c.logger.Error("Failed to fetch server from database", zap.Error(err))
-			return false
-		}
-		name = server.Name
-	} else {
-		name = utils.DerefString(serverName)
-
-		if err := c.db.Where("name = ?", name).First(&server).Error; err != nil {
-			c.logger.Error("Failed to fetch server by name", zap.String("serverName", name), zap.Error(err))
-			return false
-		}
-	}
-
-	client, ok := c.clients[name]
-	if !ok || client == nil {
-		c.logger.Error("Client not found in mwp clients", zap.String("serverName", name))
+	client := c.GetClient(serverName)
+	if client == nil {
 		return false
 	}
 
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
-
-	httpClient := &http.Client{
-		Transport: transport,
-		Timeout:   5 * time.Second,
+	var identity struct {
+		Name string `json:"name"`
 	}
-
-	uri := fmt.Sprintf("http://%s:%d/rest/system/identity", server.IPAddress, server.APIPort)
-
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, uri, nil)
-	if err != nil {
-		c.logger.Error("Failed to create request to mikrotik REST API", zap.String("serverName", name), zap.Error(err))
-		return false
-	}
-
-	req.SetBasicAuth(server.Username, server.Password)
-
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		c.logger.Error("HTTP request to mikrotik REST API failed", zap.String("serverName", name), zap.Error(err))
-		return false
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		c.logger.Error("Unexpected status code from mikrotik REST API",
-			zap.String("serverName", name),
-			zap.Int("status", resp.StatusCode))
+	if err := client.Get(context.Background(), DeviceIdentityPath, &identity); err != nil {
+		c.logger.Error("HTTP request to mikrotik REST API failed", zap.Error(err))
 		return false
 	}
 
@@ -99,19 +51,17 @@ func (c *MwpClient) IsConnected(serverName *string) bool {
 
 // GetClient Get client for a specific server
 func (c *MwpClient) GetClient(serverName *string) *httphelper.Client {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-
 	if serverName == nil {
-		// get the first item in the client map
-		for _, client := range c.clients {
-			if client != nil {
-				return client
-			}
-
+		var server model.Server
+		if err := c.db.Where("is_active = ?", true).Order("id ASC").First(&server).Error; err != nil {
+			c.logger.Error("Failed to fetch active server from database", zap.Error(err))
 			return nil
 		}
+		serverName = &server.Name
 	}
+
+	c.mu.RLock()
+	defer c.mu.RUnlock()
 
 	if client, ok := c.clients[utils.DerefString(serverName)]; ok {
 		return client
@@ -123,31 +73,37 @@ func (c *MwpClient) GetClient(serverName *string) *httphelper.Client {
 
 // SetClient Set or update the client for a specific server
 func (c *MwpClient) SetClient(serverData *schema.CreateServerRequest) {
+	c.SetServerClient(model.Server{
+		Name:      serverData.Name,
+		IPAddress: serverData.IPAddress,
+		APIPort:   int(utils.ParseStringToInt(serverData.APIPort)),
+		IsSSL:     serverData.IsSSL != nil && *serverData.IsSSL,
+		Username:  serverData.Username,
+		Password:  serverData.Password,
+	})
+}
+
+func (c *MwpClient) SetServerClient(server model.Server) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	apiPort := utils.ParseStringToInt(serverData.APIPort)
-	isSSL := *serverData.IsSSL
-
-	var protocol string
-	if isSSL {
+	protocol := "http"
+	if server.IsSSL {
 		protocol = "https"
-	} else {
-		protocol = "http"
 	}
 
 	client, err := httphelper.NewClient(httphelper.Config{
-		BaseURL:            fmt.Sprintf("%s://%s:%d/rest", protocol, serverData.IPAddress, apiPort),
-		Username:           serverData.Username,
-		Password:           serverData.Password,
-		InsecureSkipVerify: !isSSL,
+		BaseURL:            fmt.Sprintf("%s://%s:%d/rest", protocol, server.IPAddress, server.APIPort),
+		Username:           server.Username,
+		Password:           server.Password,
+		InsecureSkipVerify: false,
 		Timeout:            30 * time.Second,
 	})
 	if err != nil {
 		c.logger.Panic("Failed to create HTTP client", zap.Error(err))
 	}
 
-	c.clients[serverData.Name] = client
+	c.clients[server.Name] = client
 }
 
 // InitClient Set or update the client for a specific server
@@ -162,17 +118,20 @@ func (c *MwpClient) InitClient() {
 	}
 
 	for _, server := range servers {
+		protocol := "http"
+		if server.IsSSL {
+			protocol = "https"
+		}
 		client, err := httphelper.NewClient(httphelper.Config{
-			BaseURL:            fmt.Sprintf("%s://%s:%d/rest", "http", server.IPAddress, server.APIPort),
-			Username:           server.Username,
-			Password:           server.Password,
-			InsecureSkipVerify: true,
-			Timeout:            30 * time.Second,
+			BaseURL:  fmt.Sprintf("%s://%s:%d/rest", protocol, server.IPAddress, server.APIPort),
+			Username: server.Username,
+			Password: server.Password,
+			Timeout:  30 * time.Second,
 		})
 		if err != nil {
-			c.logger.Panic("Failed to create HTTP client", zap.Error(err))
+			c.logger.Error("Failed to create HTTP client", zap.String("serverName", server.Name), zap.Error(err))
+			continue
 		}
-
 		c.clients[server.Name] = client
 	}
 }

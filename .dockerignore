@@ -1,0 +1,11 @@
+.git
+.github
+.idea
+.vscode
+build
+logs
+ui/dist
+ui/node_modules
+*.db
+*.log
+*.sqlite

@@ -24,6 +24,7 @@ type UpdateServerRequest struct {
 	APIPort   *string `json:"api_port,omitempty"`
 	Username  *string `json:"username,omitempty"`
 	Password  *string `json:"password,omitempty"`
+	IsSSL     *bool   `json:"is_ssl,omitempty"`
 	IsActive  *bool   `json:"is_active,omitempty"`
 }
 
@@ -33,6 +34,8 @@ type ServerResponse struct {
 	Name      string       `json:"name"`
 	IPAddress string       `json:"ip_address"`
 	APIPort   string       `json:"api_port"`
+	IsSSL     bool         `json:"is_ssl"`
+	Username  string       `json:"username"`
 	IsActive  bool         `json:"is_active"`
 	Status    ServerStatus `json:"status"`
 }
